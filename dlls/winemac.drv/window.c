@@ -845,16 +845,41 @@ static BOOL running_image_is(const char *exe_name)
     const WCHAR *appname = RtlGetCurrentPeb()->ProcessParameters->ImagePathName.Buffer;
     const WCHAR *p;
 
+    if (!appname || !exe_name) return FALSE;
     if ((p = wcsrchr(appname, '/'))) appname = p + 1;
     if ((p = wcsrchr(appname, '\\'))) appname = p + 1;
 
-    for (; *appname && *exe_name; appname++, exe_name++)
+    while (*appname && *exe_name)
     {
-        WCHAR left = *appname, right = (unsigned char)*exe_name;
+        unsigned int cp_utf8;
+        unsigned char c = (unsigned char)*exe_name++;
+        WCHAR left = *appname++;
+        unsigned int cp_utf16 = left;
 
-        if (left >= 'A' && left <= 'Z') left += 'a' - 'A';
-        if (right >= 'A' && right <= 'Z') right += 'a' - 'A';
-        if (left != right) return FALSE;
+        if (c < 0x80) cp_utf8 = c;
+        else if ((c & 0xE0) == 0xC0 && (exe_name[0] & 0xC0) == 0x80)
+        {
+            cp_utf8 = ((c & 0x1F) << 6) | (*exe_name++ & 0x3F);
+        }
+        else if ((c & 0xF0) == 0xE0 && (exe_name[0] & 0xC0) == 0x80 && (exe_name[1] & 0xC0) == 0x80)
+        {
+            cp_utf8 = ((c & 0x0F) << 12) | ((exe_name[0] & 0x3F) << 6) | (exe_name[1] & 0x3F);
+            exe_name += 2;
+        }
+        else if ((c & 0xF8) == 0xF0 && (exe_name[0] & 0xC0) == 0x80 &&
+                 (exe_name[1] & 0xC0) == 0x80 && (exe_name[2] & 0xC0) == 0x80)
+        {
+            cp_utf8 = ((c & 0x07) << 18) | ((exe_name[0] & 0x3F) << 12) |
+                      ((exe_name[1] & 0x3F) << 6) | (exe_name[2] & 0x3F);
+            exe_name += 3;
+            if (left >= 0xD800 && left <= 0xDBFF && *appname >= 0xDC00 && *appname <= 0xDFFF)
+                cp_utf16 = 0x10000 + (((left - 0xD800) << 10) | (*appname++ - 0xDC00));
+        }
+        else return FALSE;
+
+        if (cp_utf16 >= 'A' && cp_utf16 <= 'Z') cp_utf16 += 'a' - 'A';
+        if (cp_utf8 >= 'A' && cp_utf8 <= 'Z') cp_utf8 += 'a' - 'A';
+        if (cp_utf16 != cp_utf8) return FALSE;
     }
     return !*appname && !*exe_name;
 }
@@ -1552,6 +1577,8 @@ void macdrv_DestroyWindow(HWND hwnd)
     TRACE("%p\n", hwnd);
 
     if (!(data = get_win_data(hwnd))) return;
+
+    if (app_name_window == hwnd) app_name_window = NULL;
 
     if (data->drag_event) NtSetEvent(data->drag_event, NULL);
 

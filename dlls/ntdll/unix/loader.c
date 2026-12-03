@@ -470,7 +470,9 @@ static char *extract_exe_name(const char *exe_path)
     char *exe_name, *exe_path_copy, *p, *ret;
     size_t exe_name_len;
 
+    if (!exe_path) return NULL;
     exe_path_copy = strdup(exe_path);
+    if (!exe_path_copy) return NULL;
     exe_name = exe_path_copy;
 
     if ((p = strrchr(exe_name, '\\'))) exe_name = p + 1;
@@ -478,12 +480,19 @@ static char *extract_exe_name(const char *exe_path)
     if (strspn(exe_name, "0123456789abcdefABCDEF") == 32 &&
         exe_name[32] == '.')
         exe_name += 33;
+    if (!strcmp(exe_name, ".") || !strcmp(exe_name, ".."))
+    {
+        free(exe_path_copy);
+        return NULL;
+    }
     if ((p = strrchr(exe_name, '.')) && p != exe_name)
         exe_name_len = p - exe_name;
     else
         exe_name_len = strlen(exe_name);
 
-    if (exe_name_len)
+    if (exe_name_len &&
+        !(exe_name_len == 1 && exe_name[0] == '.') &&
+        !(exe_name_len == 2 && exe_name[0] == '.' && exe_name[1] == '.'))
         ret = strndup(exe_name, exe_name_len);
     else
         ret = NULL;
@@ -598,7 +607,7 @@ static char *get_app_display_name(const char *image_path)
     const char *owner = getenv("WINE_APP_IDENTITY_EXE");
     char *ret, *p;
 
-    if (!name || !name[0] || name[0] == '.' || !(ret = strdup(name)))
+    if (!name || !name[0] || name[0] == '.' || ascii_equal_nocase(name, "ntdll.so") || !(ret = strdup(name)))
         return extract_exe_name(image_path);
 
     if (owner && owner[0] && !image_is(image_path, owner))

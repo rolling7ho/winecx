@@ -573,23 +573,36 @@ static void scale_mode( DEVMODEW *devmode, UINT num, UINT den )
 
 /* The raw mode a DPI-unaware thread asked for in its own scale: the device
  * mode that scales to it, so rounding cannot miss the mode. */
-static void unscale_mode( UNICODE_STRING *device, DEVMODEW *devmode, UINT num, UINT den )
+static BOOL unscale_mode_with_flags( UNICODE_STRING *device, DEVMODEW *devmode, UINT num, UINT den, DWORD flags )
 {
     DEVMODEW mode = {.dmSize = sizeof(mode)};
     DWORD i;
 
+    for (i = 0; NtUserEnumDisplaySettings( device, i, &mode, flags ); i++)
+    {
+        if (MulDiv( mode.dmPelsWidth, num, den ) != devmode->dmPelsWidth ||
+            MulDiv( mode.dmPelsHeight, num, den ) != devmode->dmPelsHeight)
+            continue;
+        if ((devmode->dmFields & DM_BITSPERPEL) && mode.dmBitsPerPel != devmode->dmBitsPerPel)
+            continue;
+        if ((devmode->dmFields & DM_DISPLAYFREQUENCY) && mode.dmDisplayFrequency != devmode->dmDisplayFrequency)
+            continue;
+        if ((devmode->dmFields & DM_DISPLAYORIENTATION) && mode.dmDisplayOrientation != devmode->dmDisplayOrientation)
+            continue;
+        devmode->dmPelsWidth = mode.dmPelsWidth;
+        devmode->dmPelsHeight = mode.dmPelsHeight;
+        scale_position( devmode, den, num );
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static void unscale_mode( UNICODE_STRING *device, DEVMODEW *devmode, UINT num, UINT den )
+{
     if ((devmode->dmFields & (DM_PELSWIDTH | DM_PELSHEIGHT)) == (DM_PELSWIDTH | DM_PELSHEIGHT))
     {
-        for (i = 0; NtUserEnumDisplaySettings( device, i, &mode, 0 ); i++)
-        {
-            if (MulDiv( mode.dmPelsWidth, num, den ) != devmode->dmPelsWidth ||
-                MulDiv( mode.dmPelsHeight, num, den ) != devmode->dmPelsHeight)
-                continue;
-            devmode->dmPelsWidth = mode.dmPelsWidth;
-            devmode->dmPelsHeight = mode.dmPelsHeight;
-            scale_position( devmode, den, num );
-            return;
-        }
+        if (unscale_mode_with_flags( device, devmode, num, den, 0 )) return;
+        if (unscale_mode_with_flags( device, devmode, num, den, EDS_ROTATEDMODE | EDS_RAWMODE )) return;
     }
     scale_mode( devmode, den, num );
 }
@@ -607,8 +620,11 @@ LONG WINAPI ChangeDisplaySettingsExW( LPCWSTR devname, LPDEVMODEW devmode, HWND 
     RtlInitUnicodeString( &str, devname );
     if (devmode && devmode->dmSize >= FIELD_OFFSET(DEVMODEW, dmICMMethod) && get_mode_scale( &num, &den ))
     {
+        WORD copy_size = min( devmode->dmSize, sizeof(requested) );
         memset( &requested, 0, sizeof(requested) );
-        memcpy( &requested, devmode, min( devmode->dmSize, sizeof(requested) ));
+        memcpy( &requested, devmode, copy_size );
+        requested.dmSize = copy_size;
+        requested.dmDriverExtra = 0;
         unscale_mode( &str, &requested, num, den );
         devmode = &requested;
     }
