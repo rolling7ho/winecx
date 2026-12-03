@@ -94,8 +94,9 @@ static const char rcas_source[] =
     "    float range = max(max(max(bL, dL), max(eL, fL)), hL) - min(min(min(bL, dL), min(eL, fL)), hL);\n"
     "    nz = -0.5 * saturate(abs(nz) / max(range, 1.0e-5)) + 1.0;\n"
     "    float3 mn4 = min(min(b, d), min(f, h)), mx4 = max(max(b, d), max(f, h));\n"
-    "    float3 hitMin = mn4 / max(4.0 * mx4, 1.0e-5);\n"
-    "    float3 hitMax = (1.0 - mx4) / min(4.0 * mn4 - 4.0, -1.0e-5);\n"
+    "    float3 mn5 = min(mn4, e.rgb), mx5 = max(mx4, e.rgb);\n"
+    "    float3 hitMin = mn5 / max(4.0 * mx4, 1.0e-5);\n"
+    "    float3 hitMax = (1.0 - mx5) / min(4.0 * mn4 - 4.0, -1.0e-5);\n"
     "    float3 lobeRGB = max(-hitMin, hitMax);\n"
     "    float lobe = max(-(0.25 - 1.0 / 16.0), min(max(lobeRGB.r, max(lobeRGB.g, lobeRGB.b)), 0.0)) * sharpness * nz;\n"
     "    return float4((lobe * (b + d + f + h) + e.rgb) / (4.0 * lobe + 1.0), e.a);\n"
@@ -244,6 +245,7 @@ static id<MTLRenderPipelineState> sharpen_pipeline(id<MTLDevice> device, MTLPixe
     /* Handlers wait for the real drawable, and are told this one was presented. */
     - (void) addPresentedHandler:(MTLDrawablePresentedHandler)block
     {
+        if (!block) return;
         @synchronized(self)
         {
             if (!_drawable)
@@ -317,30 +319,35 @@ static id<MTLRenderPipelineState> sharpen_pipeline(id<MTLDevice> device, MTLPixe
     - (id<CAMetalDrawable>) upscaleInCommandBuffer:(id<MTLCommandBuffer>)commandBuffer
     {
         id<CAMetalDrawable> drawable = [self realDrawable];
-        id<MTLTexture> output = drawable.texture;
+        id<MTLTexture> output;
         if (!drawable) return nil;
-        if (output.width == _scaler.outputWidth && output.height == _scaler.outputHeight)
+        output = drawable.texture;
+        @synchronized(_layer)
         {
-            BOOL sharpen = _upscaled && _sharpen && _upscaled.width == output.width &&
-                           _upscaled.height == output.height && _upscaled.pixelFormat == output.pixelFormat;
-            _scaler.colorTexture = _texture;
-            _scaler.outputTexture = sharpen ? _upscaled : output;
-            _scaler.inputContentWidth = _texture.width;
-            _scaler.inputContentHeight = _texture.height;
-            [_scaler encodeToCommandBuffer:commandBuffer];
-            if (sharpen)
+            if (_scaler && output.width == _scaler.outputWidth && output.height == _scaler.outputHeight &&
+                output.pixelFormat == _scaler.outputTextureFormat)
             {
-                MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
-                id<MTLRenderCommandEncoder> encoder;
-                pass.colorAttachments[0].texture = output;
-                pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
-                pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-                encoder = [commandBuffer renderCommandEncoderWithDescriptor:pass];
-                [encoder setRenderPipelineState:_sharpen];
-                [encoder setFragmentTexture:_upscaled atIndex:0];
-                [encoder setFragmentBytes:&_sharpness length:sizeof(_sharpness) atIndex:0];
-                [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-                [encoder endEncoding];
+                BOOL sharpen = _upscaled && _sharpen && _upscaled.width == output.width &&
+                               _upscaled.height == output.height && _upscaled.pixelFormat == output.pixelFormat;
+                _scaler.colorTexture = _texture;
+                _scaler.outputTexture = sharpen ? _upscaled : output;
+                _scaler.inputContentWidth = _texture.width;
+                _scaler.inputContentHeight = _texture.height;
+                [_scaler encodeToCommandBuffer:commandBuffer];
+                if (sharpen)
+                {
+                    MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
+                    id<MTLRenderCommandEncoder> encoder;
+                    pass.colorAttachments[0].texture = output;
+                    pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+                    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+                    encoder = [commandBuffer renderCommandEncoderWithDescriptor:pass];
+                    [encoder setRenderPipelineState:_sharpen];
+                    [encoder setFragmentTexture:_upscaled atIndex:0];
+                    [encoder setFragmentBytes:&_sharpness length:sizeof(_sharpness) atIndex:0];
+                    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+                    [encoder endEncoding];
+                }
             }
         }
         return drawable;
@@ -510,6 +517,7 @@ static BOOL install_present_hooks(void)
     id<MTLTexture> _upscaled[4];
     id<MTLRenderPipelineState> _sharpen;
     NSUInteger _nextTexture;
+    NSUInteger _nextDrawableID;
     id<MTLCommandQueue> _fallbackQueue;
     id<MTLResidencySet> _residencySet;
     NSMutableSet* _residentQueues;
@@ -553,8 +561,10 @@ static BOOL install_present_hooks(void)
                        spatial_scaler_descriptor_class();
         unsigned int i;
 
-        if (upscale && !(_scaler && _scaler.inputWidth == _gameSize.width && _scaler.inputHeight == _gameSize.height &&
-                         _scaler.outputWidth == target.width && _scaler.outputHeight == target.height &&
+        if (upscale && !(_scaler && _scaler.inputWidth == (NSUInteger)_gameSize.width &&
+                         _scaler.inputHeight == (NSUInteger)_gameSize.height &&
+                         _scaler.outputWidth == (NSUInteger)target.width &&
+                         _scaler.outputHeight == (NSUInteger)target.height &&
                          _scaler.colorTextureFormat == format))
         {
             MTLFXSpatialScalerDescriptor *desc = [[spatial_scaler_descriptor_class() alloc] init];
@@ -630,16 +640,14 @@ static BOOL install_present_hooks(void)
     - (void) setPixelFormat:(MTLPixelFormat)format
     {
         CGSize size;
-        BOOL upscaling;
 
         [super setPixelFormat:format];
         if (!metalfx_upscale) return;
         @synchronized(self)
         {
             size = _gameSize;
-            upscaling = _upscaling;
         }
-        if (upscaling) [self applyGameSize:size];
+        if (size.width > 0 && size.height > 0) [self applyGameSize:size];
     }
 
     - (id<CAMetalDrawable>) realNextDrawable
@@ -725,6 +733,7 @@ static BOOL install_present_hooks(void)
                     [_residencySet commit];
                 }
             }
+            if (!texture) return nil;
             if (_sharpen && !_upscaled[_nextTexture])
             {
                 MTLTextureDescriptor *desc = [MTLTextureDescriptor
@@ -737,7 +746,7 @@ static BOOL install_present_hooks(void)
                 _upscaled[_nextTexture] = [device newTextureWithDescriptor:desc];
             }
             drawable = [[[WineUpscaleDrawable alloc] initWithLayer:self texture:texture scaler:_scaler
-                                                        drawableID:_nextTexture] autorelease];
+                                                        drawableID:++_nextDrawableID] autorelease];
             if (_sharpen && _upscaled[_nextTexture])
                 [drawable sharpenInto:_upscaled[_nextTexture] with:_sharpen sharpness:metalfx_sharpness / 100.0f];
             _nextTexture = (_nextTexture + 1) % 4;

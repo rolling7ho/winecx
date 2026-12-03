@@ -4267,16 +4267,17 @@ void macdrv_view_release_metal_view(macdrv_metal_view v)
 {
     CALayer* c = container_layer;
     CAMetalLayer* o = offscreen_layer;
+    BOOL is_retina = retina_on;
 
     /* Called on every present: a frame at the same size changes nothing, and
      * the flush below is not free. */
     if (has_geometry && CGRectEqualToRect(container, last_container) &&
-        CGRectEqualToRect(frame, last_frame) && last_retina == retina_on)
+        CGRectEqualToRect(frame, last_frame) && last_retina == is_retina)
         return;
     has_geometry = YES;
     last_container = container;
     last_frame = frame;
-    last_retina = retina_on;
+    last_retina = is_retina;
 
     /* no implicit animation, a resize must land in one frame */
     [CATransaction begin];
@@ -4286,7 +4287,8 @@ void macdrv_view_release_metal_view(macdrv_metal_view v)
      * the swapchain is sized to match; the hosting window is in points.  Keep
      * the rendering side in pixels and show the published tree at half size,
      * or the host shows its top-left quarter magnified. */
-    c.transform = retina_on ? CATransform3DMakeScale(0.5, 0.5, 1) : CATransform3DIdentity;
+    c.transform = is_retina ? CATransform3DMakeScale(0.5, 0.5, 1) : CATransform3DIdentity;
+    o.contentsScale = is_retina ? 2.0 : 1.0;
     o.anchorPoint = CGPointMake(0, 0);
     o.bounds = CGRectMake(0, 0, CGRectGetWidth(frame), CGRectGetHeight(frame));
     o.position = CGPointMake(CGRectGetMinX(frame), CGRectGetMinY(frame));

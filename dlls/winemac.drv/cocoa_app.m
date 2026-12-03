@@ -2995,25 +2995,30 @@ static void set_launch_services_display_name(NSString* name)
  */
 void macdrv_set_application_name(CFStringRef nameRef)
 {
-    NSString* name = [[(NSString*)nameRef copy] autorelease];
+    @autoreleasepool
+    {
+        NSString* name = [[(NSString*)nameRef copy] autorelease];
 
-    OnMainThreadAsync(^{
-        NSMenu* appMenu;
+        OnMainThreadAsync(^{
+            NSMenu* mainMenu = [NSApp mainMenu];
+            NSMenu* appMenu;
 
-        if (![name length] || [name isEqualToString:application_name]) return;
-        [application_name release];
-        application_name = [name retain];
-        set_launch_services_display_name(name);
+            if (![name length] || [name isEqualToString:application_name]) return;
+            [application_name release];
+            application_name = [name retain];
+            set_launch_services_display_name(name);
 
-        appMenu = [[[NSApp mainMenu] itemAtIndex:0] submenu];
-        for (NSMenuItem* item in [appMenu itemArray])
-        {
-            if ([item action] == @selector(hide:))
-                [item setTitle:[NSString stringWithFormat:WineLocalizedString(STRING_MENU_ITEM_HIDE_APPNAME), name]];
-            else if ([item action] == @selector(terminate:))
-                [item setTitle:[NSString stringWithFormat:WineLocalizedString(STRING_MENU_ITEM_QUIT_APPNAME), name]];
-        }
-    });
+            if (!mainMenu || [mainMenu numberOfItems] == 0) return;
+            appMenu = [[mainMenu itemAtIndex:0] submenu];
+            for (NSMenuItem* item in [appMenu itemArray])
+            {
+                if ([item action] == @selector(hide:))
+                    [item setTitle:[NSString stringWithFormat:WineLocalizedString(STRING_MENU_ITEM_HIDE_APPNAME), name]];
+                else if ([item action] == @selector(terminate:))
+                    [item setTitle:[NSString stringWithFormat:WineLocalizedString(STRING_MENU_ITEM_QUIT_APPNAME), name]];
+            }
+        });
+    }
 }
 
 /***********************************************************************
