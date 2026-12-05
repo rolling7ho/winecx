@@ -3026,14 +3026,29 @@ static CVReturn WineDisplayLinkCallback(CVDisplayLinkRef displayLink, const CVTi
                 }
 
                 // Caps lock generates one event for each press-release action.
-                // We need to simulate a pair of events for each actual event.
+                // Delay the release so games polling key state per frame see it.
                 if (modifiers[i].mask == NX_ALPHASHIFTMASK)
                 {
-                    [self postKey:modifiers[i].keycode
+                    WineWindow* retainedSelf = [self retain];
+                    NSEvent* retainedEvent = [theEvent retain];
+                    NSUInteger releaseModifiers = lastModifierFlags;
+                    uint16_t keycode = modifiers[i].keycode;
+
+                    [self postKey:keycode
                           pressed:TRUE
                         modifiers:lastModifierFlags
                             event:(NSEvent*)theEvent];
-                    pressed = FALSE;
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(50 * NSEC_PER_MSEC)),
+                                   dispatch_get_main_queue(), ^{
+                        if (!retainedSelf.closing)
+                            [retainedSelf postKey:keycode
+                                          pressed:FALSE
+                                        modifiers:releaseModifiers
+                                            event:retainedEvent];
+                        [retainedEvent release];
+                        [retainedSelf release];
+                    });
+                    continue;
                 }
 
                 [self postKey:modifiers[i].keycode
