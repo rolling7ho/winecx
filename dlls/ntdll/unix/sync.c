@@ -2589,6 +2589,7 @@ NTSTATUS WINAPI NtDelayExecution( BOOLEAN alertable, const LARGE_INTEGER *timeou
     {
         LARGE_INTEGER now;
         timeout_t when, diff;
+        int slept = 0;
 
         if ((when = timeout->QuadPart) < 0)
         {
@@ -2596,19 +2597,23 @@ NTSTATUS WINAPI NtDelayExecution( BOOLEAN alertable, const LARGE_INTEGER *timeou
             when = now.QuadPart - when;
         }
 
-        /* Note that we yield after establishing the desired timeout, but
-           we only care about the result of the yield for zero timeouts */
-        status = NtYieldExecution();
-        if (!when) return status;
+        if (!when) return NtYieldExecution();
 
         for (;;)
         {
             struct timeval tv;
             NtQuerySystemTime( &now );
             diff = (when - now.QuadPart + 9) / 10;
-            if (diff <= 0) break;
+            if (diff <= 0)
+            {
+#ifdef HAVE_SCHED_YIELD
+                if (!slept) sched_yield();
+#endif
+                break;
+            }
             tv.tv_sec  = diff / 1000000;
             tv.tv_usec = diff % 1000000;
+            slept = 1;
             if (select( 0, NULL, NULL, NULL, &tv ) != -1) break;
         }
     }

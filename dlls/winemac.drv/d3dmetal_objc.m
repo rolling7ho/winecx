@@ -760,16 +760,27 @@ static BOOL install_present_hooks(void)
      */
     - (id<CAMetalDrawable>) nextDrawable
     {
+        static Class wineMetalViewClass;
+        static Class wineContentViewClass;
+        static Class wineWindowClass;
+        static dispatch_once_t classOnce;
+        dispatch_once(&classOnce, ^{
+            wineMetalViewClass = NSClassFromString(@"WineMetalView");
+            wineContentViewClass = NSClassFromString(@"WineContentView");
+            wineWindowClass = NSClassFromString(@"WineWindow");
+        });
+
         /* CAMetalLayer's delegate is the WineMetalView that contains it (seems like that's always true
          * for an NSView backing layer).
          * That WineMetalView's parent is the client_surface->cocoa_view WineContentView, it has the
          * client_surface set on it as an associated object.
          */
-        if ([self.delegate isKindOfClass:NSClassFromString(@"WineMetalView")])
+        if ([self.delegate isKindOfClass:wineMetalViewClass])
         {
             NSView* view = (NSView *)self.delegate;
-            if ([view.superview isKindOfClass:NSClassFromString(@"WineContentView")] &&
-                [view.window    isKindOfClass:NSClassFromString(@"WineWindow")])
+            if ([view.superview isHidden] &&
+                [view.superview isKindOfClass:wineContentViewClass] &&
+                [view.window    isKindOfClass:wineWindowClass])
             {
                 void *client_surface = macdrv_get_view_d3dmetal_client_surface((macdrv_view)view.superview);
                 if (client_surface)
