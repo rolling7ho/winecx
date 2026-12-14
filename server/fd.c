@@ -842,7 +842,7 @@ static void remove_poll_user( struct fd *fd, int user )
  * and full nanosecond precision in the timespec parameter if given */
 static int get_next_timeout( struct timespec *ts )
 {
-    timeout_t ret = user_shared_data ? user_shared_data_timeout : -1;
+    timeout_t ret = (user_shared_data && has_running_processes()) ? user_shared_data_timeout : -1;
 
     if (!list_empty( &abs_timeout_list ) || !list_empty( &rel_timeout_list ))
     {

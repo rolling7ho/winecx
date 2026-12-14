@@ -68,6 +68,11 @@
 
 static struct list process_list = LIST_INIT(process_list);
 static int running_processes, user_processes;
+
+int has_running_processes(void)
+{
+    return running_processes > 0;
+}
 static struct event *shutdown_event;           /* signaled when shutdown starts */
 static struct timeout_user *shutdown_timeout;  /* timeout for server shutdown */
 static int shutdown_stage;  /* current stage in the shutdown process */
